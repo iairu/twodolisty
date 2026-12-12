@@ -104,33 +104,21 @@ extension View {
         #endif
     }
 
-    /// A bar of controls pinned above a scrolling screen. On iOS 26 and
-    /// newer (built with Xcode 26) it is a safe area bar, which the
-    /// navigation bar's scroll edge effect extends over instead of fading.
+    /// A bar of controls pinned above a scrolling screen. On iOS it is
+    /// stacked above the screen instead of in a safe area inset: on iOS 26
+    /// a horizontal scroll view in or under such an inset took the
+    /// navigation bar's height as its own top inset as well, after going
+    /// back to the lists and into a list again. The controls row then
+    /// drew below its own bounds (an empty gap where it should be) and a
+    /// board's columns started far down the screen.
     @ViewBuilder func topBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
-        #if compiler(>=6.2) && os(iOS)
-        if #available(iOS 26.0, *) {
-            self.safeAreaBar(edge: .top, spacing: 0, content: bar)
-        } else {
-            self.safeAreaInset(edge: .top, spacing: 0, content: bar)
+        #if os(iOS)
+        VStack(spacing: 0) {
+            bar()
+            self.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         #else
         self.safeAreaInset(edge: .top, spacing: 0, content: bar)
-        #endif
-    }
-
-    /// No scroll edge effect on this scroll view (iOS and macOS 26 and
-    /// newer, built with Xcode 26): for a small scroll view inside a bar,
-    /// which the navigation bar's edge effect would otherwise fade out.
-    @ViewBuilder func noScrollEdgeEffect() -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            self.scrollEdgeEffectHidden(true, for: .all)
-        } else {
-            self
-        }
-        #else
-        self
         #endif
     }
 

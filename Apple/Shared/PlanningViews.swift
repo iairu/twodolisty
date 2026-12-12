@@ -456,6 +456,16 @@ struct AddTaskSheet: View {
     let day: String
     let time: String?
     @State private var text = ""
+    /// The project the task goes to: the calendar's own project, or the
+    /// Inbox ("") in other lists.
+    @State private var project: String
+
+    init(listId: String, day: String, time: String?) {
+        self.listId = listId
+        self.day = day
+        self.time = time
+        _project = State(initialValue: listId.hasPrefix("project:") ? String(listId.dropFirst("project:".count)) : "")
+    }
 
     var body: some View {
         SheetContainer {
@@ -464,6 +474,10 @@ struct AddTaskSheet: View {
                     .onSubmit(save)
                 Text([dayDate(day).map { dayAndMonth.string(from: $0) } ?? day, time ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
                     .foregroundColor(.secondary)
+                Picker(L("project"), selection: $project) {
+                    Text(L("list_inbox")).tag("")
+                    ForEach(model.core.projects(), id: \.id) { Text($0.name).tag($0.id) }
+                }
             }
             .groupedForm()
             .themedBackground()
@@ -477,14 +491,14 @@ struct AddTaskSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 400, height: 170)
+        .frame(width: 400, height: 210)
         #endif
     }
 
     private func save() {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        let list = listId.hasPrefix("project:") ? listId : "inbox"
+        let list = project.isEmpty ? "inbox" : "project:" + project
         if let id = model.core.add(text: trimmed, listId: list, parentId: nil) {
             _ = model.core.setDue(id: id, date: day, time: time ?? model.core.task(id: id)?.dueTime)
         }
