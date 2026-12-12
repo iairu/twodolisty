@@ -120,6 +120,7 @@ fun SettingsScreen(state: AppState) {
             Toggle(stringResource(R.string.show_completed), prefs.showCompleted) {
                 core.setPreferences(prefs.copy(showCompleted = it)); state.changed()
             }
+            Toggle(T("Compact mode"), state.compactList) { state.setCompact(it) }
 
             Heading(T("Appearance"))
             AppearanceSection(state)
