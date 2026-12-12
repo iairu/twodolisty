@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct TasksView: View {
     @EnvironmentObject private var model: AppModel
     let listId: String
+    /// One line per task, so more of them fit (Settings → Compact mode).
+    @AppStorage(compactListKey) private var compact = false
     @State private var search = ""
     @State private var quickText = ""
     @State private var look: ListLook?
@@ -213,14 +215,21 @@ struct TasksView: View {
     /// on iOS, Select for the bulk actions.
     @ViewBuilder private func controls(_ current: ListLook, mode: String) -> some View {
         #if os(iOS)
-        // A phone is narrow: icons only, and the row scrolls sideways.
-        ScrollView(.horizontal, showsIndicators: false) {
-            controlRow(current, mode: mode, compact: true)
+        // A phone is narrow: the widest row that fits, with no scroll view
+        // (a scroll view here drew below its bounds on iOS 26, leaving an
+        // empty gap): names on the menus, then icons only, then the view
+        // switch as a menu too.
+        if #available(iOS 16.0, *) {
+            ViewThatFits(in: .horizontal) {
+                controlRow(current, mode: mode, compact: true)
+                controlRow(current, mode: mode, compact: true, iconsOnly: true)
+                controlRow(current, mode: mode, compact: true, iconsOnly: true, modeMenu: true)
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                controlRow(current, mode: mode, compact: true)
+            }
         }
-        // After going back to the lists and into a list again, the
-        // navigation bar can take this row for the screen's scroll view,
-        // and its edge effect fades the whole row out (still tappable).
-        .noScrollEdgeEffect()
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             controlRow(current, mode: mode, compact: false)
@@ -228,46 +237,50 @@ struct TasksView: View {
         #endif
     }
 
-    private func controlRow(_ current: ListLook, mode: String, compact: Bool) -> some View {
+    /// The view switch as a menu, showing the chosen view.
+    private func modeMenu(_ current: ListLook) -> some View {
+        let chosen = modes.first { $0.0 == current.mode } ?? modes[0]
+        return Menu {
+            Picker(T("View"), selection: Binding(get: { current.mode }, set: { m in setLook { $0.mode = m } })) {
+                ForEach(modes, id: \.0) { m in Label(m.1, systemImage: m.2).tag(m.0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: chosen.2)
+                Text(chosen.1).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }
+            .font(.callout.weight(.semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.brand, in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel(chosen.1)
+    }
+
+    private func controlRow(_ current: ListLook, mode: String, compact: Bool, iconsOnly: Bool = false, modeMenu useMenu: Bool = false) -> some View {
         let grouping = mode == "list" || (mode == "board" && !isProject)
         let sorting = mode == "list" || mode == "board"
         return HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                ForEach(modes, id: \.0) { m in
-                    let active = current.mode == m.0
-                    Button { setLook { $0.mode = m.0 } } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: m.2)
-                            // The chosen view says its name; the others are icons
-                            // (with the name on hover and for VoiceOver).
-                            if active { Text(m.1).lineLimit(1) }
-                        }
-                        .font(.callout.weight(active ? .semibold : .regular))
-                        .foregroundColor(active ? .white : .primary)
-                        .padding(.horizontal, compact ? 9 : 10)
-                        .padding(.vertical, 5)
-                        .background(active ? Color.brand : Color.clear, in: Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(m.1)
-                    .accessibilityLabel(m.1)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                }
+            if useMenu {
+                modeMenu(current)
+            } else {
+                modeSwitch(current, compact: compact)
             }
-            .padding(2)
-            .background(Color.secondary.opacity(0.12), in: Capsule())
-            .fixedSize()
             Spacer(minLength: 8)
             if grouping {
-                dropdown(compact ? label(of: current.group, in: groupChoices) : T("Group: {group}", ["group": label(of: current.group, in: groupChoices)]), icon: "list.bullet.indent", help: T("Group by")) {
+                dropdown(compact ? label(of: current.group, in: groupChoices) : T("Group: {group}", ["group": label(of: current.group, in: groupChoices)]), icon: "list.bullet.indent", help: T("Group by"), iconOnly: iconsOnly) {
                     Picker(T("Group by"), selection: Binding(get: { current.group }, set: { g in setLook { $0.group = g } })) {
                         ForEach(groupChoices, id: \.0) { choice in Text(choice.1).tag(choice.0) }
                     }
                     .pickerStyle(.inline)
                 }
             }
-            dropdown(compact ? colourLabel : T("Color: {color}", ["color": colourLabel]), icon: "paintpalette", help: T("Color by")) {
+            dropdown(compact ? colourLabel : T("Color: {color}", ["color": colourLabel]), icon: "paintpalette", help: T("Color by"), iconOnly: iconsOnly) {
                 Picker(T("Color by"), selection: Binding(get: { model.colourByPriority }, set: { model.setColourByPriority($0) })) {
                     Text(T("Project")).tag(false)
                     Text(T("Priority")).tag(true)
@@ -275,7 +288,7 @@ struct TasksView: View {
                 .pickerStyle(.inline)
             }
             if sorting {
-                dropdown(compact ? label(of: current.sort, in: sortChoices) : T("Sort: {sort}", ["sort": label(of: current.sort, in: sortChoices)]), icon: "arrow.up.arrow.down", help: T("Sort by")) {
+                dropdown(compact ? label(of: current.sort, in: sortChoices) : T("Sort: {sort}", ["sort": label(of: current.sort, in: sortChoices)]), icon: "arrow.up.arrow.down", help: T("Sort by"), iconOnly: iconsOnly) {
                     Picker(T("Sort by"), selection: Binding(get: { current.sort }, set: { s in setLook { $0.sort = s } })) {
                         ForEach(sortChoices, id: \.0) { choice in Text(choice.1).tag(choice.0) }
                     }
@@ -288,6 +301,8 @@ struct TasksView: View {
                     if selecting { endSelecting() } else { selecting = true }
                 }
                 .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
             }
             #endif
         }
@@ -295,13 +310,43 @@ struct TasksView: View {
         .padding(.vertical, 6)
     }
 
+    /// List, Board, Calendar, Matrix, Timeline as a row of buttons.
+    private func modeSwitch(_ current: ListLook, compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(modes, id: \.0) { m in
+                let active = current.mode == m.0
+                Button { setLook { $0.mode = m.0 } } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: m.2)
+                        // The chosen view says its name; the others are icons
+                        // (with the name on hover and for VoiceOver).
+                        if active { Text(m.1).lineLimit(1) }
+                    }
+                    .font(.callout.weight(active ? .semibold : .regular))
+                    .foregroundColor(active ? .white : .primary)
+                    .padding(.horizontal, compact ? 9 : 10)
+                    .padding(.vertical, 5)
+                    .background(active ? Color.brand : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(m.1)
+                .accessibilityLabel(m.1)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Color.secondary.opacity(0.12), in: Capsule())
+        .fixedSize()
+    }
+
     private var colourLabel: String { model.colourByPriority ? T("Priority") : T("Project") }
 
-    private func dropdown<Content: View>(_ title: String, icon: String, help: String, @ViewBuilder content: () -> Content) -> some View {
+    private func dropdown<Content: View>(_ title: String, icon: String, help: String, iconOnly: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
             HStack(spacing: 4) {
-                Image(systemName: icon).font(.caption)
-                Text(title).lineLimit(1)
+                Image(systemName: icon).font(iconOnly ? .callout : .caption)
+                if !iconOnly { Text(title).lineLimit(1) }
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
             .font(.callout)
@@ -350,6 +395,7 @@ struct TasksView: View {
         .listStyle(.plain)
         .themedBackground()
         .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .environment(\.defaultMinListRowHeight, compact ? 30 : 44)
         #endif
     }
 
@@ -357,7 +403,10 @@ struct TasksView: View {
         ForEach(columns, id: \.key) { column in
             Section {
                 ForEach(column.tasks, id: \.id) { row in
-                    TaskRowView(row: row).tag(row.id).themedRow()
+                    TaskRowView(row: row, compact: compact).tag(row.id).themedRow()
+                        #if os(iOS)
+                        .listRowInsets(compact ? EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16) : nil)
+                        #endif
                 }
                 .onMove(perform: mover(column, manual: manual))
             } header: {
@@ -410,9 +459,11 @@ struct TaskRowView: View {
     let row: TaskRow
     /// In the task screen's subtasks, a tap opens the subtask.
     var opensOnTap = false
+    /// One line: the title, then the date and the project's dot.
+    var compact = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: compact ? .center : .top, spacing: compact ? 10 : 12) {
             // The task screen's subtasks keep the priority, beside the task's own checkbox.
             TaskCheckbox(row: row, switched: !opensOnTap)
             #if os(iOS)
@@ -427,8 +478,8 @@ struct TaskRowView: View {
                 collapser
             }
         }
-        .padding(.leading, CGFloat(row.depth) * 22)
-        .padding(.vertical, 2)
+        .padding(.leading, CGFloat(row.depth) * (compact ? 18 : 22))
+        .padding(.vertical, compact ? 0 : 2)
         .onDrag { NSItemProvider(object: row.id as NSString) }
         .swipeActions(edge: .leading) {
             Button { model.toggle(row.id) } label: { Label(L("done"), systemImage: "checkmark") }.tint(.green)
@@ -459,14 +510,58 @@ struct TaskRowView: View {
         .accessibilityLabel(what)
     }
 
-    private var label: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(row.title)
-                .fontWeight(row.isNote ? .semibold : .regular)
-                .strikethrough(row.checked)
-                .foregroundColor(row.checked ? .secondary : .primary)
-            TaskMeta(row: row)
+    @ViewBuilder private var label: some View {
+        if compact {
+            HStack(spacing: 8) {
+                title
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CompactMeta(row: row)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                TaskMeta(row: row)
+            }
         }
+    }
+
+    private var title: some View {
+        Text(row.title)
+            .fontWeight(row.isNote ? .semibold : .regular)
+            .strikethrough(row.checked)
+            .foregroundColor(row.checked ? .secondary : .primary)
+    }
+}
+
+/// Where the compact switch is kept: on this device, as each list's look.
+let compactListKey = "list.compact"
+
+/// In a compact row, after the title: the date (or the deadline), a
+/// repeat mark, subtasks done and the project's dot.
+struct CompactMeta: View {
+    let row: TaskRow
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let due = row.dueLabel {
+                Text(due).foregroundColor(row.overdue ? .brand : .brand.opacity(0.85))
+            } else if let deadline = row.deadlineLabel {
+                Label(deadline, systemImage: "flag").labelStyle(.titleAndIcon)
+            }
+            if row.recurring { Image(systemName: "repeat") }
+            if row.subtasksTotal > 0 { Text("\(row.subtasksDone)/\(row.subtasksTotal)") }
+            if !row.projectName.isEmpty {
+                Circle().fill(Color(hex: row.projectColor)).frame(width: 7, height: 7)
+                    .accessibilityLabel(row.projectName)
+            }
+        }
+        .font(.caption2)
+        .foregroundColor(.secondary)
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 

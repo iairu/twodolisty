@@ -22,6 +22,9 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
+/** Beside the lists' looks; no list id starts with "~". */
+private const val COMPACT_KEY = "~compact"
+
 /** A question before something is deleted. */
 class Confirm(val title: String, val message: String? = null, val button: String, val action: () -> Unit)
 
@@ -187,6 +190,15 @@ class AppState(val app: DolistyApp) {
     }
 
     // -- How each list is shown, kept on this phone -------------------------
+
+    /** Compact list rows: one line each, so more tasks fit on screen. Kept on this phone. */
+    var compactList by mutableStateOf(looks.getBoolean(COMPACT_KEY, false))
+        private set
+
+    fun setCompact(on: Boolean) {
+        compactList = on
+        looks.edit().putBoolean(COMPACT_KEY, on).apply()
+    }
 
     fun look(list: String): ListLook {
         val prefs = data.prefs
