@@ -472,7 +472,7 @@ private fun TaskList(
             items(tasks, key = { column.key + ":" + it.id }) { row ->
                 val i = tasks.indexOf(row)
                 if (selecting) {
-                    TaskRowView(state, row, selected = row.id in selection, onOpen = { onSelect(row.id) })
+                    TaskRowView(state, row, selected = row.id in selection, onOpen = { onSelect(row.id) }, compact = state.compactList)
                 } else {
                     SwipeRow(
                         state, row,
@@ -758,7 +758,7 @@ private fun SwipeRow(state: AppState, row: TaskRow, moveUp: (() -> Unit)?, moveD
             }
         },
     ) {
-        TaskRowView(state, row, moveUp = moveUp, moveDown = moveDown, startSelecting = startSelecting)
+        TaskRowView(state, row, moveUp = moveUp, moveDown = moveDown, startSelecting = startSelecting, compact = state.compactList)
     }
 }
 
@@ -780,8 +780,11 @@ fun TaskRowView(
     showCollapser: Boolean = true,
     /** The checkbox follows the color switch; false keeps the priority (the task screen's subtasks). */
     switched: Boolean = true,
+    /** One line: the title, then the date and the project's dot (Settings → Compact mode). */
+    compact: Boolean = false,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val pad = if (compact) 5.dp else 10.dp
     Box {
         Row(
             Modifier
@@ -793,8 +796,8 @@ fun TaskRowView(
                     onClick = { (onOpen ?: { state.openTask(row.id) })() },
                     onLongClick = if (selected == null) ({ menu = true }) else null,
                 )
-                .padding(start = (16 + row.depth.toInt() * 24).dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.Top,
+                .padding(start = (16 + row.depth.toInt() * 24).dp, end = 8.dp, top = pad, bottom = pad),
+            verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top,
         ) {
             if (selected != null) {
                 Checkbox(checked = selected, onCheckedChange = { (onOpen ?: {})() }, modifier = Modifier.size(24.dp))
@@ -802,15 +805,32 @@ fun TaskRowView(
             }
             TaskCheck(state, row, switched)
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    row.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (row.isNote) FontWeight.SemiBold else FontWeight.Normal,
-                    textDecoration = if (row.checked) TextDecoration.LineThrough else null,
-                    color = if (row.checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                )
-                TaskMeta(row)
+            if (compact) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        row.title,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (row.isNote) FontWeight.SemiBold else FontWeight.Normal,
+                        textDecoration = if (row.checked) TextDecoration.LineThrough else null,
+                        color = if (row.checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    CompactMeta(row)
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        row.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (row.isNote) FontWeight.SemiBold else FontWeight.Normal,
+                        textDecoration = if (row.checked) TextDecoration.LineThrough else null,
+                        color = if (row.checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    )
+                    TaskMeta(row)
+                }
             }
             if (showCollapser && row.subtasksTotal > 0u) {
                 val what = if (row.collapsed) T("Show subtasks of {title}", "title" to row.title) else T("Hide subtasks of {title}", "title" to row.title)
@@ -844,6 +864,30 @@ fun TaskCheck(state: AppState, row: TaskRow, switched: Boolean = true) {
         contentAlignment = Alignment.Center,
     ) {
         if (row.checked) Icon(Icons.Filled.Check, stringResource(R.string.done), tint = Color.White, modifier = Modifier.size(14.dp))
+    }
+}
+
+/** In a compact row, after the title: the date (or deadline), a repeat mark and the project's dot. */
+@Composable
+private fun CompactMeta(row: TaskRow) {
+    val small = MaterialTheme.typography.labelSmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        val due = row.dueLabel
+        if (due != null) {
+            val c = if (row.overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            Text(due, style = small, color = c, maxLines = 1)
+        } else {
+            row.deadlineLabel?.let {
+                Icon(Icons.Outlined.Flag, T("Deadline"), Modifier.size(11.dp), tint = muted)
+                Text(it, style = small, color = muted, maxLines = 1)
+            }
+        }
+        if (row.recurring) Icon(Icons.Outlined.Repeat, stringResource(R.string.repeats), Modifier.size(12.dp), tint = muted)
+        if (row.subtasksTotal > 0u) Text("${row.subtasksDone}/${row.subtasksTotal}", style = small, color = muted)
+        if (row.projectName.isNotEmpty()) {
+            Box(Modifier.size(7.dp).background(parseColor(row.projectColor), CircleShape))
+        }
     }
 }
 

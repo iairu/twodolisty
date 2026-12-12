@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct TasksView: View {
     @EnvironmentObject private var model: AppModel
     let listId: String
+    /// One line per task, so more of them fit (Settings → Compact mode).
+    @AppStorage(compactListKey) private var compact = false
     @State private var search = ""
     @State private var quickText = ""
     @State private var look: ListLook?
@@ -393,6 +395,7 @@ struct TasksView: View {
         .listStyle(.plain)
         .themedBackground()
         .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .environment(\.defaultMinListRowHeight, compact ? 30 : 44)
         #endif
     }
 
@@ -400,7 +403,10 @@ struct TasksView: View {
         ForEach(columns, id: \.key) { column in
             Section {
                 ForEach(column.tasks, id: \.id) { row in
-                    TaskRowView(row: row).tag(row.id).themedRow()
+                    TaskRowView(row: row, compact: compact).tag(row.id).themedRow()
+                        #if os(iOS)
+                        .listRowInsets(compact ? EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16) : nil)
+                        #endif
                 }
                 .onMove(perform: mover(column, manual: manual))
             } header: {
@@ -453,9 +459,11 @@ struct TaskRowView: View {
     let row: TaskRow
     /// In the task screen's subtasks, a tap opens the subtask.
     var opensOnTap = false
+    /// One line: the title, then the date and the project's dot.
+    var compact = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: compact ? .center : .top, spacing: compact ? 10 : 12) {
             // The task screen's subtasks keep the priority, beside the task's own checkbox.
             TaskCheckbox(row: row, switched: !opensOnTap)
             #if os(iOS)
@@ -470,8 +478,8 @@ struct TaskRowView: View {
                 collapser
             }
         }
-        .padding(.leading, CGFloat(row.depth) * 22)
-        .padding(.vertical, 2)
+        .padding(.leading, CGFloat(row.depth) * (compact ? 18 : 22))
+        .padding(.vertical, compact ? 0 : 2)
         .onDrag { NSItemProvider(object: row.id as NSString) }
         .swipeActions(edge: .leading) {
             Button { model.toggle(row.id) } label: { Label(L("done"), systemImage: "checkmark") }.tint(.green)
@@ -502,14 +510,58 @@ struct TaskRowView: View {
         .accessibilityLabel(what)
     }
 
-    private var label: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(row.title)
-                .fontWeight(row.isNote ? .semibold : .regular)
-                .strikethrough(row.checked)
-                .foregroundColor(row.checked ? .secondary : .primary)
-            TaskMeta(row: row)
+    @ViewBuilder private var label: some View {
+        if compact {
+            HStack(spacing: 8) {
+                title
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CompactMeta(row: row)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                TaskMeta(row: row)
+            }
         }
+    }
+
+    private var title: some View {
+        Text(row.title)
+            .fontWeight(row.isNote ? .semibold : .regular)
+            .strikethrough(row.checked)
+            .foregroundColor(row.checked ? .secondary : .primary)
+    }
+}
+
+/// Where the compact switch is kept: on this device, as each list's look.
+let compactListKey = "list.compact"
+
+/// In a compact row, after the title: the date (or the deadline), a
+/// repeat mark, subtasks done and the project's dot.
+struct CompactMeta: View {
+    let row: TaskRow
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let due = row.dueLabel {
+                Text(due).foregroundColor(row.overdue ? .brand : .brand.opacity(0.85))
+            } else if let deadline = row.deadlineLabel {
+                Label(deadline, systemImage: "flag").labelStyle(.titleAndIcon)
+            }
+            if row.recurring { Image(systemName: "repeat") }
+            if row.subtasksTotal > 0 { Text("\(row.subtasksDone)/\(row.subtasksTotal)") }
+            if !row.projectName.isEmpty {
+                Circle().fill(Color(hex: row.projectColor)).frame(width: 7, height: 7)
+                    .accessibilityLabel(row.projectName)
+            }
+        }
+        .font(.caption2)
+        .foregroundColor(.secondary)
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 

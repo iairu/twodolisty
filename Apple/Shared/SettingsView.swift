@@ -58,6 +58,7 @@ struct SettingsView: View {
     @State private var tick = 0
     @State private var notificationsAllowed = true
     @AppStorage("settings.pane") private var paneID = SettingsPane.appearance.rawValue
+    @AppStorage(compactListKey) private var compactList = false
 
     var body: some View {
         let _ = (model.rev, tick)
@@ -177,6 +178,7 @@ struct SettingsView: View {
                 get: { prefs.showCompleted },
                 set: { on in var p = prefs; p.showCompleted = on; model.core.setPreferences(prefs: p); model.changed() }
             ))
+            Toggle(T("Compact mode"), isOn: $compactList)
         }
     }
 
