@@ -17,6 +17,8 @@ struct TaskView: View {
     @State private var editingNotes = false
     @State private var parentOpen = false
     @State private var mapOpen = false
+    /// Custom picked in Repeat: shows the field for a rule in words.
+    @State private var customRepeatOpen = false
     /// Details or the mind map, the two tabs of the desktop's task.
     @State private var tab = Demo.mindMap ? "map" : "details"
 
@@ -39,6 +41,7 @@ struct TaskView: View {
         notes = task.notes
         tags = task.tags.joined(separator: ", ")
         loadedId = task.id
+        customRepeatOpen = false
     }
 
     private func edit(_ change: () -> Void) {
@@ -93,11 +96,13 @@ struct TaskView: View {
         }
     }
 
-    /// The task's fields, comments and files.
+    /// The task's fields, comments and files: what it is, when, and where
+    /// it belongs, each a short stack of one-line rows, then its subtasks,
+    /// comments and files.
     private func fields(_ task: TaskDetail) -> some View {
         Form {
             Section {
-                HStack {
+                HStack(spacing: 10) {
                     Button { model.toggle(taskId) } label: {
                         Image(systemName: task.checked ? "checkmark.circle.fill" : "circle")
                             .font(.title2)
@@ -115,6 +120,7 @@ struct TaskView: View {
                                 model.changedSoon()
                             }
                         }
+                    priorityMenu(task)
                 }
                 // `task.notes` (what is saved), not the typed text, so the first
                 // letter typed into empty notes neither swaps the editor out
@@ -150,153 +156,81 @@ struct TaskView: View {
                 }
             }
 
-            Section(L("date")) {
-                DatePicker(
-                    task.dueLabel ?? L("no_date"),
-                    selection: Binding(
-                        get: { dayDate(task.dueDate) ?? Date() },
-                        set: { day in edit { _ = model.core.setDue(id: taskId, date: dayString(day), time: task.dueTime) } }
-                    ),
-                    displayedComponents: .date
-                )
-                if task.dueDate != nil {
-                    Toggle(L("add_time"), isOn: Binding(
-                        get: { task.dueTime != nil },
-                        set: { on in edit { _ = model.core.setDue(id: taskId, date: task.dueDate, time: on ? "09:00" : nil) } }
-                    ))
-                    if task.dueTime != nil {
-                        DatePicker(
-                            L("add_time"),
-                            selection: Binding(
-                                get: { timeDate(task.dueTime) },
-                                set: { time in edit { _ = model.core.setDue(id: taskId, date: task.dueDate, time: timeString(time)) } }
-                            ),
-                            displayedComponents: .hourAndMinute
-                        )
-                    }
-                    Button(L("clear"), role: .destructive) { edit { _ = model.core.setDue(id: taskId, date: nil, time: nil) } }
-                }
-                TextField(L("date_hint"), text: $typedDate, prompt: Text(L("date_hint")))
-                    .labelsHidden()
-                    .submitLabel(.done)
-                    .onSubmit {
-                        if model.core.setDueText(id: taskId, text: typedDate) {
-                            typedDate = ""
-                            model.changed()
-                        } else {
-                            model.toast(L("not_understood"))
-                        }
-                    }
-            }
-
-            DeadlineSection(task: task)
-
-            Section(L("repeat")) {
-                Picker(L("repeat"), selection: Binding(
-                    get: { repeatKey(task.repeat) },
-                    set: { key in edit { _ = model.core.setRepeat(id: taskId, text: key.isEmpty ? nil : key) } }
-                )) {
-                    Text(L("repeat_none")).tag("")
-                    Text(L("repeat_daily")).tag("daily")
-                    Text(L("repeat_weekdays")).tag("weekdays")
-                    Text(L("repeat_weekly")).tag("weekly")
-                    Text(L("repeat_monthly")).tag("monthly")
-                    Text(L("repeat_yearly")).tag("yearly")
-                    if repeatKey(task.repeat) == "custom" { Text(task.repeat ?? "").tag("custom") }
-                }
-                CustomRepeatField(task: task)
-            }
-
-            Section(L("priority")) {
-                Picker(L("priority"), selection: Binding(
-                    get: { Int(task.priority) },
-                    set: { p in edit { _ = model.core.setPriority(id: taskId, priority: UInt8(p)) } }
-                )) {
-                    Text("P1").tag(1)
-                    Text("P2").tag(2)
-                    Text("P3").tag(3)
-                    Text(L("priority_none")).tag(4)
-                }
-                .pickerStyle(.segmented)
-            }
-
-            Section(L("project")) {
-                let projects = model.core.projects()
-                Picker(L("project"), selection: Binding(
-                    get: { task.projectId ?? "" },
-                    set: { p in
-                        if p == "+" {
-                            newProject = ""
-                            newProjectOpen = true
-                        } else {
-                            edit { _ = model.core.setProject(id: taskId, projectId: p.isEmpty ? nil : p) }
-                        }
-                    }
-                )) {
-                    Text(L("list_inbox")).tag("")
-                    ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
-                    Text(L("new_project")).tag("+")
-                }
-                SectionPicker(task: task)
-                Button { parentOpen = true } label: {
-                    Label(parentLabel(task), systemImage: "arrow.turn.down.right")
-                }
-                TextField(L("tags_hint"), text: $tags, prompt: Text(L("tags_hint")))
-                    .labelsHidden()
-                    .plainInput()
-                    .submitLabel(.done)
-                    .onSubmit { saveTags(task) }
-                    // Typed tags are kept when the task is left without Return.
-                    .onDisappear { saveTags(task) }
-            }
-
-            AssigneeSection(task: task)
-
-            Section(L("reminders")) {
-                if task.dueDate == nil {
-                    Text(L("reminders_need_date")).font(.footnote).foregroundColor(.secondary)
-                } else {
-                    ForEach(task.reminders, id: \.minutes) { r in
-                        HStack {
-                            Text(r.label)
-                            Spacer()
-                            Button { edit { _ = model.core.removeReminder(id: taskId, minutes: r.minutes) } } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L("remove"))
-                        }
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(reminderChoices.filter { m in !task.reminders.contains(where: { $0.minutes == m.minutes }) }, id: \.minutes) { choice in
-                                Button(choice.label) { edit { _ = model.core.addReminderMinutes(id: taskId, minutes: choice.minutes) } }
-                                    .buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                    if task.dueTime == nil {
-                        Text(L("reminders_default_time")).font(.footnote).foregroundColor(.secondary)
-                    }
-                }
-            }
-
-            Section(L("location")) {
-                Button { placeOpen = true } label: {
-                    Label(task.locationLabel ?? L("add_place"), systemImage: "location")
-                }
-                if task.location != nil {
-                    Button(L("remove"), role: .destructive) { edit { _ = model.core.setLocation(id: taskId, place: nil) } }
-                }
-            }
-
+            // When: the day and time, typed dates, repeat, reminders,
+            // deadline, duration and Someday.
             Section {
-                Toggle(L("list_someday"), isOn: Binding(
-                    get: { task.someday },
-                    set: { on in edit { _ = model.core.setSomeday(id: taskId, someday: on) } }
-                ))
+                dateRow(task)
+                RowWithIcon("text.cursor") {
+                    TextField(L("date_hint"), text: $typedDate, prompt: Text(L("date_hint")))
+                        .labelsHidden()
+                        .submitLabel(.done)
+                        .onSubmit {
+                            if model.core.setDueText(id: taskId, text: typedDate) {
+                                typedDate = ""
+                                model.changed()
+                            } else {
+                                model.toast(L("not_understood"))
+                            }
+                        }
+                }
+                repeatRow(task)
+                if repeatKey(task.repeat) == "custom" || customRepeatOpen {
+                    RowWithIcon("") { CustomRepeatField(task: task) }
+                }
+                RemindersRow(task: task)
+                DeadlineRows(task: task)
+                RowWithIcon("moon.zzz", tint: task.someday ? .indigo : nil) {
+                    Toggle(L("list_someday"), isOn: Binding(
+                        get: { task.someday },
+                        set: { on in edit { _ = model.core.setSomeday(id: taskId, someday: on) } }
+                    ))
+                }
             } footer: {
                 Text(L("someday_explain"))
+            }
+
+            // Where it belongs: project and section, parent task, tags,
+            // who it is for and the place.
+            Section {
+                projectRow(task)
+                RowWithIcon("arrow.turn.down.right") {
+                    Button { parentOpen = true } label: {
+                        HStack {
+                            Text(parentLabel(task))
+                                .foregroundColor(task.parentId == nil ? .secondary : .primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                RowWithIcon("tag", tint: task.tags.isEmpty ? nil : .brand) {
+                    TextField(L("tags_hint"), text: $tags, prompt: Text(L("tags_hint")))
+                        .labelsHidden()
+                        .plainInput()
+                        .submitLabel(.done)
+                        .onSubmit { saveTags(task) }
+                        // Typed tags are kept when the task is left without Return.
+                        .onDisappear { saveTags(task) }
+                }
+                AssigneeRow(task: task)
+                RowWithIcon("location", tint: task.location == nil ? nil : .brand) {
+                    HStack {
+                        Button { placeOpen = true } label: {
+                            Text(task.locationLabel ?? L("add_place"))
+                                .foregroundColor(task.location == nil ? .secondary : .primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if task.location != nil {
+                            ClearButton(label: L("remove")) { edit { _ = model.core.setLocation(id: taskId, place: nil) } }
+                        }
+                    }
+                }
             }
 
             Section(L("subtasks")) {
@@ -315,6 +249,190 @@ struct TaskView: View {
             AttachmentsSection(taskId: taskId)
         }
         .groupedForm()
+    }
+
+    /// The flag beside the title: P1, P2, P3 or none, in one menu.
+    private func priorityMenu(_ task: TaskDetail) -> some View {
+        let names: [(UInt8, String)] = [(1, "P1"), (2, "P2"), (3, "P3"), (4, L("priority_none"))]
+        return Menu {
+            Picker(L("priority"), selection: Binding(
+                get: { task.priority },
+                set: { p in edit { _ = model.core.setPriority(id: taskId, priority: p) } }
+            )) {
+                ForEach(names, id: \.0) { item in Text(item.1).tag(item.0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: task.priority < 4 ? "flag.fill" : "flag")
+                if task.priority < 4 { Text("P\(task.priority)").font(.subheadline.weight(.semibold)) }
+            }
+            .foregroundColor(task.priority < 4 ? .priority(task.priority) : .secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel(L("priority"))
+        .help(L("priority"))
+    }
+
+    /// The day and time in one row: the date and time pickers, with quick
+    /// days, the time switch and Clear in the menu on the label.
+    private func dateRow(_ task: TaskDetail) -> some View {
+        RowWithIcon("calendar", tint: task.dueDate == nil ? nil : .brand) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button(T("Today")) { setDay(task, offset: 0) }
+                    Button(T("Tomorrow")) { setDay(task, offset: 1) }
+                    Button(T("Next week")) { setDay(task, offset: 7) }
+                    if task.dueDate != nil {
+                        Divider()
+                        Toggle(L("add_time"), isOn: Binding(
+                            get: { task.dueTime != nil },
+                            set: { on in edit { _ = model.core.setDue(id: taskId, date: task.dueDate, time: on ? "09:00" : nil) } }
+                        ))
+                        Button(role: .destructive) { edit { _ = model.core.setDue(id: taskId, date: nil, time: nil) } } label: {
+                            Label(L("clear"), systemImage: "xmark")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(task.dueLabel ?? L("no_date"))
+                            .foregroundColor(task.dueDate == nil ? .secondary : .primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundColor(.secondary)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .accessibilityLabel(L("date"))
+                Spacer(minLength: 4)
+                DatePicker(
+                    L("date"),
+                    selection: Binding(
+                        get: { dayDate(task.dueDate) ?? Date() },
+                        set: { day in edit { _ = model.core.setDue(id: taskId, date: dayString(day), time: task.dueTime) } }
+                    ),
+                    displayedComponents: .date
+                )
+                .labelsHidden()
+                .compactPicker()
+                .layoutPriority(1)
+                if task.dueTime != nil {
+                    DatePicker(
+                        L("add_time"),
+                        selection: Binding(
+                            get: { timeDate(task.dueTime) },
+                            set: { time in edit { _ = model.core.setDue(id: taskId, date: task.dueDate, time: timeString(time)) } }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                    .labelsHidden()
+                    .compactPicker()
+                    .layoutPriority(1)
+                }
+            }
+        }
+    }
+
+    private func setDay(_ task: TaskDetail, offset: Int) {
+        let day = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+        edit { _ = model.core.setDue(id: taskId, date: dayString(day), time: task.dueTime) }
+    }
+
+    /// The presets, or Custom, which opens the field for a rule in words.
+    private func repeatRow(_ task: TaskDetail) -> some View {
+        RowWithIcon("repeat", tint: task.repeat == nil ? nil : .brand) {
+            HStack {
+                Text(L("repeat")).foregroundColor(task.repeat == nil ? .secondary : .primary)
+                Spacer(minLength: 4)
+                repeatPicker(task)
+            }
+        }
+    }
+
+    private func repeatPicker(_ task: TaskDetail) -> some View {
+        Picker(L("repeat"), selection: Binding(
+            get: { repeatKey(task.repeat) },
+            set: { key in
+                if key == "custom" {
+                    // Only opens the field: the rule is typed there.
+                    customRepeatOpen = true
+                } else {
+                    customRepeatOpen = false
+                    edit { _ = model.core.setRepeat(id: taskId, text: key.isEmpty ? nil : key) }
+                }
+            }
+        )) {
+            Text(L("repeat_none")).tag("")
+            Text(L("repeat_daily")).tag("daily")
+            Text(L("repeat_weekdays")).tag("weekdays")
+            Text(L("repeat_weekly")).tag("weekly")
+            Text(L("repeat_monthly")).tag("monthly")
+            Text(L("repeat_yearly")).tag("yearly")
+            Text(repeatKey(task.repeat) == "custom" ? (task.repeat ?? T("Custom")) : T("Custom") + "…").tag("custom")
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+    }
+
+    /// Project and section in one menu, with New project at its end.
+    private func projectRow(_ task: TaskDetail) -> some View {
+        let projects = model.core.projects()
+        let data = model.data
+        let sections = data.sections(of: task.projectId)
+        let sectionId = data.task(task.id)?.sectionId
+        let sectionName = sections.first { $0.id == sectionId }?.name
+        return RowWithIcon("folder", tint: task.projectId == nil ? nil : .brand) {
+            Menu {
+                Picker(L("project"), selection: Binding(
+                    get: { task.projectId ?? "" },
+                    set: { p in edit { _ = model.core.setProject(id: taskId, projectId: p.isEmpty ? nil : p) } }
+                )) {
+                    Text(L("list_inbox")).tag("")
+                    ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.inline)
+                if !sections.isEmpty {
+                    Divider()
+                    Menu {
+                        Picker(T("Section"), selection: Binding(
+                            get: { sectionId ?? "" },
+                            set: { s in
+                                if model.core.moveTo(id: taskId, projectId: task.projectId, sectionId: s.isEmpty ? nil : s) { model.changed() }
+                            }
+                        )) {
+                            Text(T("No section")).tag("")
+                            ForEach(sections) { Text($0.name ?? "").tag($0.id) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(T("Section"), systemImage: "rectangle.split.3x1")
+                    }
+                }
+                Divider()
+                Button {
+                    newProject = ""
+                    newProjectOpen = true
+                } label: {
+                    Label(L("new_project"), systemImage: "plus")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(task.projectId == nil ? L("list_inbox") : task.projectName)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    if let name = sectionName {
+                        Text("· " + name).foregroundColor(.secondary).lineLimit(1)
+                    } else if !sections.isEmpty {
+                        Text("· " + T("No section")).foregroundColor(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .accessibilityLabel(L("project"))
+        }
     }
 
     private var duplicateButton: some View {
@@ -451,12 +569,3 @@ extension View {
         #endif
     }
 }
-
-/// Quick reminder buttons: minutes before the due time.
-private let reminderChoices: [ReminderItem] = [
-    ReminderItem(minutes: 0, label: "+0"),
-    ReminderItem(minutes: 10, label: "+10m"),
-    ReminderItem(minutes: 30, label: "+30m"),
-    ReminderItem(minutes: 60, label: "+1h"),
-    ReminderItem(minutes: 1440, label: "+1d"),
-]
