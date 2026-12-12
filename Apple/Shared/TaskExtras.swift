@@ -8,33 +8,169 @@ import UIKit
 import AppKit
 #endif
 
-/// Deadline and duration: the day it must be done by, and how long it takes.
-struct DeadlineSection: View {
+/// A row of the task's fields: a symbol in a fixed column, then the
+/// control. The symbol takes `tint` when the field is set.
+struct RowWithIcon<Content: View>: View {
+    let icon: String
+    let tint: Color?
+    let content: Content
+
+    init(_ icon: String, tint: Color? = nil, @ViewBuilder content: () -> Content) {
+        self.icon = icon
+        self.tint = tint
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if icon.isEmpty {
+                    Color.clear
+                } else {
+                    Image(systemName: icon).foregroundColor(tint ?? .secondary)
+                }
+            }
+            .frame(width: 22)
+            .accessibilityHidden(true)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// A small grey ⓧ that clears a field.
+struct ClearButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+extension View {
+    /// A date or time that opens a calendar or wheel when tapped, so that
+    /// several fit in one row.
+    func compactPicker() -> some View {
+        datePickerStyle(.compact)
+    }
+}
+
+/// Quick reminders: minutes before the due time.
+let reminderChoices: [ReminderItem] = [
+    ReminderItem(minutes: 0, label: "+0"),
+    ReminderItem(minutes: 10, label: "+10m"),
+    ReminderItem(minutes: 30, label: "+30m"),
+    ReminderItem(minutes: 60, label: "+1h"),
+    ReminderItem(minutes: 1440, label: "+1d"),
+]
+
+/// The task's reminders in one row: each a chip that removes it when
+/// tapped, and a + menu with the quick choices.
+struct RemindersRow: View {
+    @EnvironmentObject private var model: AppModel
+    let task: TaskDetail
+
+    var body: some View {
+        let free = reminderChoices.filter { m in !task.reminders.contains(where: { $0.minutes == m.minutes }) }
+        RowWithIcon(task.reminders.isEmpty ? "bell" : "bell.fill", tint: task.reminders.isEmpty ? nil : .brand) {
+            if task.dueDate == nil {
+                Text(L("reminders_need_date")).font(.footnote).foregroundColor(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if task.reminders.isEmpty {
+                            Text(L("reminders")).foregroundColor(.secondary)
+                            Spacer(minLength: 0)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(task.reminders, id: \.minutes) { r in
+                                        Button { remove(r.minutes) } label: {
+                                            HStack(spacing: 3) {
+                                                Text(r.label)
+                                                Image(systemName: "xmark").font(.caption2.weight(.semibold))
+                                            }
+                                            .font(.subheadline)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .accessibilityLabel(L("remove") + " " + r.label)
+                                    }
+                                }
+                            }
+                        }
+                        if !free.isEmpty {
+                            Menu {
+                                ForEach(free, id: \.minutes) { choice in
+                                    Button(choice.label) { add(choice.minutes) }
+                                }
+                            } label: {
+                                Image(systemName: "plus.circle.fill").font(.title3).foregroundColor(.brand)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .accessibilityLabel(L("reminders"))
+                            .help(L("reminders"))
+                        }
+                    }
+                    if task.dueTime == nil && !task.reminders.isEmpty {
+                        Text(L("reminders_default_time")).font(.footnote).foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func add(_ minutes: Int32) {
+        if model.core.addReminderMinutes(id: task.id, minutes: minutes) { model.changed() }
+    }
+
+    private func remove(_ minutes: Int32) {
+        if model.core.removeReminder(id: task.id, minutes: minutes) { model.changed() }
+    }
+}
+
+/// Deadline and duration: the day it must be done by, and how long it
+/// takes, a row each.
+struct DeadlineRows: View {
     @EnvironmentObject private var model: AppModel
     let task: TaskDetail
     @State private var durationText = ""
 
     var body: some View {
-        Section {
-            Toggle(T("Deadline"), isOn: Binding(
-                get: { task.deadline != nil },
-                set: { on in
-                    let day = on ? (task.dueDate ?? dayString(Date())) : nil
-                    if model.core.setDeadline(id: task.id, date: day) { model.changed() }
-                }
-            ))
-            if task.deadline != nil {
-                DatePicker(
-                    T("Deadline"),
-                    selection: Binding(
-                        get: { dayDate(task.deadline) ?? Date() },
-                        set: { day in if model.core.setDeadline(id: task.id, date: dayString(day)) { model.changed() } }
-                    ),
-                    displayedComponents: .date
-                )
-            }
+        RowWithIcon("calendar.badge.exclamationmark", tint: task.deadline == nil ? nil : .brand) {
             HStack {
-                Text(T("Duration"))
+                Text(T("Deadline")).foregroundColor(task.deadline == nil ? .secondary : .primary)
+                Spacer()
+                if task.deadline != nil {
+                    DatePicker(
+                        T("Deadline"),
+                        selection: Binding(
+                            get: { dayDate(task.deadline) ?? Date() },
+                            set: { day in if model.core.setDeadline(id: task.id, date: dayString(day)) { model.changed() } }
+                        ),
+                        displayedComponents: .date
+                    )
+                    .labelsHidden()
+                    .compactPicker()
+                    ClearButton(label: L("clear")) {
+                        if model.core.setDeadline(id: task.id, date: nil) { model.changed() }
+                    }
+                } else {
+                    Button(T("Add")) {
+                        if model.core.setDeadline(id: task.id, date: task.dueDate ?? dayString(Date())) { model.changed() }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+        RowWithIcon("hourglass", tint: task.durationLabel == nil ? nil : .brand) {
+            HStack {
+                Text(T("Duration")).foregroundColor(task.durationLabel == nil ? .secondary : .primary)
                 Spacer()
                 TextField(task.durationLabel ?? "30m, 1h 30m", text: $durationText, prompt: Text(task.durationLabel ?? "30m, 1h 30m"))
                     .labelsHidden()
@@ -43,13 +179,9 @@ struct DeadlineSection: View {
                     .submitLabel(.done)
                     .onSubmit(setDuration)
                 if task.durationLabel != nil {
-                    Button {
+                    ClearButton(label: L("clear")) {
                         if model.core.setDuration(id: task.id, minutes: nil) { model.changed() }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L("clear"))
                 }
             }
         }
@@ -88,28 +220,6 @@ struct CustomRepeatField: View {
                     model.toast(T("\"{text}\" is not a repeat rule. Try \"every 3 days\".", ["text": text]))
                 }
             }
-    }
-}
-
-/// The section of the task's project, when the project has sections.
-struct SectionPicker: View {
-    @EnvironmentObject private var model: AppModel
-    let task: TaskDetail
-
-    var body: some View {
-        let data = model.data
-        let sections = data.sections(of: task.projectId)
-        if !sections.isEmpty {
-            Picker(T("Section"), selection: Binding(
-                get: { data.task(task.id)?.sectionId ?? "" },
-                set: { s in
-                    if model.core.moveTo(id: task.id, projectId: task.projectId, sectionId: s.isEmpty ? nil : s) { model.changed() }
-                }
-            )) {
-                Text(T("No section")).tag("")
-                ForEach(sections) { Text($0.name ?? "").tag($0.id) }
-            }
-        }
     }
 }
 

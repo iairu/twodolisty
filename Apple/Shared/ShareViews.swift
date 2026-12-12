@@ -5,39 +5,47 @@ struct ShareTarget: Identifiable {
     let id: String
 }
 
-/// The task screen's "Assigned to": the person, or a pick of people and a typed name.
-struct AssigneeSection: View {
+/// Who the task is for, in one row: the name with ⓧ to unassign, or a
+/// field for a name with a menu of the people already known.
+struct AssigneeRow: View {
     @EnvironmentObject private var model: AppModel
     let task: TaskDetail
     @State private var typed = ""
 
     var body: some View {
-        Section(T("Assigned to")) {
+        RowWithIcon(task.assignee == nil ? "person" : "person.fill", tint: task.assignee == nil ? nil : .brand) {
             if let name = task.assignee {
                 HStack {
-                    Label(name, systemImage: "person")
+                    Text(name).lineLimit(1)
                     Spacer()
-                    Button(T("Unassign")) { set(nil) }.buttonStyle(.borderless)
+                    ClearButton(label: T("Unassign")) { set(nil) }
                 }
             } else {
-                let people = model.core.people()
-                if !people.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(people, id: \.self) { name in
-                                Button(name) { set(name) }.buttonStyle(.bordered)
-                            }
+                HStack {
+                    TextField(T("Assigned to"), text: $typed, prompt: Text(T("Assigned to")))
+                        .labelsHidden()
+                        .plainInput()
+                        .submitLabel(.done)
+                        .onSubmit {
+                            let name = typed.trimmingCharacters(in: .whitespaces)
+                            if !name.isEmpty { set(name) }
+                            typed = ""
                         }
+                    let people = model.core.people()
+                    if !people.isEmpty {
+                        Menu {
+                            ForEach(people, id: \.self) { name in
+                                Button(name) { set(name) }
+                            }
+                        } label: {
+                            Image(systemName: "person.2.circle").font(.title3).foregroundColor(.brand)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityLabel(T("Assigned to"))
+                        .help(T("Assigned to"))
                     }
                 }
-                TextField(T("Type a name, press Enter"), text: $typed)
-                    .plainInput()
-                    .submitLabel(.done)
-                    .onSubmit {
-                        let name = typed.trimmingCharacters(in: .whitespaces)
-                        if !name.isEmpty { set(name) }
-                        typed = ""
-                    }
             }
         }
     }
